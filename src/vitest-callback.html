@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vitestで例外を確かめる</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1c2230;
+  --fg-2: #5a6376;
+  --line: #dde1e8;
+  --accent: #0077b6; /* 実際の色は memo.config.json の branding で決まり、memo:head が上書きする */
+  --chip: #eceff4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0e14;
+    --surface: #111823;
+    --fg: #cdd9e5;
+    --fg-2: #7d8b9d;
+    --line: #1e2d3d;
+    --accent: #00d4ff;
+    --chip: #18222f;
+  }
+}
+/* 共通部品（ざっくり言うと・よくある誤解・番号付きの手順・表やリストの中のリンク）と
+   解説用の色（--c-ok・--c-ng・--c-warn・--c-hl）は assets/memo-parts.css にある（build・preview が読み込む）。
+   ここで書き直さない。ページ独自の色分けが要るときは、意味ごとの --c-名前 を :root に足し、凡例やラベルを付ける。
+   アクセント色（--accent）は h1・h2 の左線・段落のリンク・ボタンやタブの操作状態にだけ使う */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  padding: 40px 16px 72px;
+}
+.wrap { max-width: 880px; margin: 0 auto; }
+h1 {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: clamp(1.2rem, 4vw, 1.6rem);
+  color: var(--accent);
+  letter-spacing: 0.06em;
+}
+.subtitle { color: var(--fg-2); font-size: 0.85rem; margin: 4px 0 28px; }
+h2 {
+  font-size: 1.1rem;
+  margin: 36px 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+p { margin: 8px 0; }
+a { color: var(--accent); }
+code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(0.85em, 0.68rem);  /* 小さい文字の中でも 10px を下回らない */
+  background: var(--chip);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+pre {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+
+/* タブ */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--fg-2);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font: 600 0.78rem 'JetBrains Mono', ui-monospace, monospace;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.panel[hidden] { display: none; }
+
+footer#memo-backlink {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+footer#memo-backlink a {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg-2);
+  font: 600 12px/1.4 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-decoration: none;
+}
+footer#memo-backlink a:hover { color: var(--accent); }
+</style>
+<meta name="description" content="VitestのexpectとtoThrowに関数を渡す理由を、本を探す処理の実行順から学びます。">
+<meta name="memo:tags" content="Vitest,TypeScript">
+<meta name="memo:date" content="2026-12-07">
+</head>
+<body>
+<div class="wrap">
+  <h1>Vitestで例外を確かめる</h1>
+  <p class="subtitle">expect と toThrow の実行順を追う</p>
+  <div class="card summary">
+    <strong>ざっくり言うと</strong>
+    <ul>
+      <li>expect に確認する対象を渡す。</li>
+      <li>例外のテストでは、確認したい処理を関数に包んで渡す。</li>
+      <li>toThrow がその関数を呼び、例外の種類を確かめる。</li>
+    </ul>
+  </div>
+
+  <h2 id="expect">expect に何を渡す？</h2>
+  <pre><code>expect(actualBook.id).toBe(1);</code></pre>
+  <p><code>actualBook.id</code> が確認する対象です。
+    <code>toBe(1)</code> で、その値が <code>1</code> か確かめます。</p>
+
+  <h2 id="callback">コールバック関数とは？</h2>
+  <p>別の関数に渡して、その相手に呼んでもらう関数を、
+    コールバック関数（callback function）と呼びます。</p>
+  <pre><code>function runAction(action) {
+  action();
+}
+
+const greet = () =&gt; console.log('こんにちは');
+runAction(greet);</code></pre>
+  <p><code>runAction(greet)</code> は <code>greet</code> を渡します。
+    <code>runAction</code> の中で <code>action()</code> が実行され、
+    そこで「こんにちは」が表示されます。</p>
+  <p><code>greet()</code> と書くと、その場で呼び出します。
+    コールバックはこの例のように、その場で引き受けた相手が
+    すぐに呼ぶこともあります。Vitest では
+    <code>toThrow</code> が、例外を確認できる状態で関数を呼びます。</p>
+
+  <h2 id="order">本を探すのはいつ？</h2>
+  <pre><code>const run = () =&gt; useCase.execute(2);
+expect(run).toThrow(NotFoundException);</code></pre>
+  <ol class="steps">
+    <li><b>関数を作る</b> <code>run</code> を作った時点では、本を探す処理はまだ動きません。</li>
+    <li><b>関数を渡す</b> <code>expect(run)</code> に、確認する対象として関数を渡します。</li>
+    <li><b>例外を確かめる</b> <code>toThrow</code> が <code>run()</code> を呼び、投げられた例外の種類を確認します。</li>
+  </ol>
+  <p>関数を変数に入れず、直接渡すと次の形になります。</p>
+  <pre><code>expect(() =&gt; useCase.execute(2))
+  .toThrow(NotFoundException);</code></pre>
+
+  <h2 id="early">よくある誤解</h2>
+  <details class="myth">
+    <summary>先に execute(2) を呼んでも例外を確認できる</summary>
+    <p>この例では、存在しない本を探す1行目で例外が出ます。
+      代入が終わる前に処理が中断し、2行目には進みません。</p>
+    <pre><code>const actualBook = useCase.execute(2);
+expect(actualBook).toThrow(NotFoundException);</code></pre>
+  </details>
+
+  <h2>次回の復習</h2>
+  <p><code>run</code> を渡した場合と <code>run()</code> を渡した場合で、
+    本を探すタイミングがどう変わるか説明し、
+    UseCase の単体テストを実行します。</p>
+
+  <footer id="memo-backlink"><a href="index.html">&larr; 一覧に戻る</a></footer>
+</div>
+<script type="application/json" id="memo-quiz">
+[
+  {
+    "q": "expect(actualBook.id).toBe(1) で、値が 1 か確認する部分は？",
+    "choices": ["expect(actualBook.id)", "toBe(1)", "actualBook.id"],
+    "answer": 1,
+    "explain": "expect に対象を渡し、toBe で比較します。",
+    "ref": "#expect"
+  },
+  {
+    "q": "execute(2) が投げる例外を、Vitest の toThrow で確認したい。expect に何を渡す？",
+    "choices": ["useCase.execute(2)", "NotFoundException", "() => useCase.execute(2)"],
+    "answer": 2,
+    "explain": "関数を渡すと、toThrow がその関数を呼んで例外を確認できます。",
+    "ref": "#order"
+  },
+  {
+    "q": "const actualBook = useCase.execute(2) で例外が出ると、その次の expect はどうなる？",
+    "choices": ["呼ばれない", "例外を受け取って呼ばれる", "undefined を受け取って呼ばれる"],
+    "answer": 0,
+    "explain": "代入の途中で例外が投げられ、次の行に進みません。",
+    "ref": "#early"
+  }
+]
+</script>
+</body>
+</html>

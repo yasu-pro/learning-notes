@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>APIの単体テストと変更の影響</title>
+<meta name="description" content="期待する結果は仕様から決め、実装前にテストで表現する。 UseCase の直接呼び出しと Controller 経由では確認範囲が異なる。 メソッドや依存関係を変えたら、呼び出し元とテストの準備を確認する。">
+<meta name="memo:tags" content="Vitest,NestJS,TypeScript">
+<meta name="memo:date" content="2026-12-18">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1c2230;
+  --fg-2: #5a6376;
+  --line: #dde1e8;
+  --accent: #0077b6; /* 実際の色は memo.config.json の branding で決まり、memo:head が上書きする */
+  --chip: #eceff4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0e14;
+    --surface: #111823;
+    --fg: #cdd9e5;
+    --fg-2: #7d8b9d;
+    --line: #1e2d3d;
+    --accent: #00d4ff;
+    --chip: #18222f;
+  }
+}
+/* 共通部品（ざっくり言うと・よくある誤解・番号付きの手順・表やリストの中のリンク）と
+   解説用の色（--c-ok・--c-ng・--c-warn・--c-hl）は assets/memo-parts.css にある（build・preview が読み込む）。
+   ここで書き直さない。ページ独自の色分けが要るときは、意味ごとの --c-名前 を :root に足し、凡例やラベルを付ける。
+   アクセント色（--accent）は h1・h2 の左線・段落のリンク・ボタンやタブの操作状態にだけ使う */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  padding: 40px 16px 72px;
+}
+.wrap { max-width: 880px; margin: 0 auto; }
+h1 {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: clamp(1.2rem, 4vw, 1.6rem);
+  color: var(--accent);
+  letter-spacing: 0.06em;
+}
+.subtitle { color: var(--fg-2); font-size: 0.85rem; margin: 4px 0 28px; }
+h2 {
+  font-size: 1.1rem;
+  margin: 36px 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+p { margin: 8px 0; }
+a { color: var(--accent); }
+code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(0.85em, 0.68rem);  /* ルート文字サイズに応じて 0.68rem を下限とする */
+  background: var(--chip);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+pre {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+
+/* タブ */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--fg-2);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font: 600 0.78rem 'JetBrains Mono', ui-monospace, monospace;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.panel[hidden] { display: none; }
+
+footer#memo-backlink {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+footer#memo-backlink a {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg-2);
+  font: 600 12px/1.4 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-decoration: none;
+}
+footer#memo-backlink a:hover { color: var(--accent); }
+</style>
+</head>
+<body><div class="wrap">
+<h1>APIの単体テストと変更の影響</h1><p class="subtitle">仕様から期待値を決め、失敗ログを読む</p>
+<p class="note">読書メモ API 学習記録（2026年10〜12月）</p>
+<div class="card summary"><strong>ざっくり言うと</strong><ul><li>期待する結果は仕様から決め、実装前にテストで表現する。</li><li>UseCase の直接呼び出しと Controller 経由では確認範囲が異なる。</li><li>メソッドや依存関係を変えたら、呼び出し元とテストの準備を確認する。</li></ul></div>
+<h2 id="scope">テストの確認範囲</h2>
+<div class="table-wrap"><table><thead><tr><th>テスト</th><th>確認範囲</th></tr></thead><tbody><tr><td>UseCase を直接呼ぶ</td><td>本の取得と例外</td></tr><tr><td>Controller を直接呼ぶ</td><td>ID の入力チェックから UseCase の結果まで</td></tr><tr><td>HTTP 経由</td><td>ルーティング、HTTP ステータス、JSON 応答</td></tr></tbody></table></div><pre>const repository = new BookRepository();
+const useCase = new GetBookByIdUseCase(repository);
+
+expect(useCase.execute(2)).toEqual({
+  id: 2,
+  title: '2冊目の読書',
+  isRead: false,
+});</pre><p>toEqual はオブジェクトの内容を比較する。isRead の期待値が true で実際は false なら失敗する。describe はテストのグループ、beforeEach は各テスト前の準備である。Controller テストでは createTestingModule で NestJS のテスト用 Module を用意する。</p>
+<h2 id="fail">例外の失敗ログを読む</h2>
+<pre>expect(() =&gt; useCase.execute(3))
+  .toThrow(NotFoundException);</pre><p>toThrow は関数を呼んで例外を確認する。<a href="vitest-callback.html">コールバックと実行順</a>も参照する。</p><div class="table-wrap"><table><thead><tr><th>実験で変えたこと</th><th>失敗理由</th></tr></thead><tbody><tr><td>例外テストで ID 1 を渡す</td><td>本が返り、例外が出ない</td></tr><tr><td>ID 2 の本を追加する前に、Controller で ID 2 に BadRequestException を期待する</td><td>実際は NotFoundException</td></tr></tbody></table></div><p>例外メッセージと種類は別々に確認できる。メッセージが一致しても、期待した例外の種類と違えば種類のテストは失敗する。</p>
+<h2 id="impact">変更箇所と影響範囲</h2>
+<ol class="steps"><li><b>仕様変更</b> ID 2 の本を追加すると ID 2 の検索は成功する。未登録 ID の例外テストは ID 3 に変える。</li><li><b>名前変更</b> Service のメソッド名を getHello から getBookById に変えたときは、Controller 内の呼び出しも変えた。Controller の getHello を呼ぶテストはそのまま使えた。</li><li><b>責務の移動</b> Controller に入力チェック、UseCase に取得と例外の判断、Repository に検索処理を置く。テストの期待する動作を保つ。</li><li><b>DI の導入</b> UseCase の constructor が Repository を受け取るようになったら、単体テストの new と、アプリ・Controller テストの providers を確認する。</li></ol><p>今回、DI の導入後に既存９件のテストとビルドが成功し、実際の AppModule も初期化できた。</p>
+<h2 id="imports">import のパスとビルド</h2>
+<pre>import { BookRepository }
+  from '../../repository/book.repository';</pre><p>この相対パスは src/usecase/book/ から２階層上がり、src/repository/ に入る。src から始まる指定は、このプロジェクトの TypeScript の baseUrl で解決できても、Vitest ではパッケージ名として扱われて読み込みに失敗した。相対パスに変更するとテストが通った。</p><pre>npm test
+npm run build</pre><p>ビルドの成功とテストの成功はそれぞれ確認する。</p>
+<h2 id="related">関連メモ</h2><ul class="related"><li><a href="nestjs-api-flow.html">NestJSのAPIと入力チェック</a></li><li><a href="nestjs-repository-di.html">Repositoryと依存性注入</a></li><li><a href="vitest-callback.html">Vitestで例外を確かめる</a></li></ul>
+<h2 id="sources">参考</h2><ul class="sources"><li><a href="https://vitest.dev/api/expect.html">Vitest Expect</a></li><li><a href="https://docs.nestjs.com/fundamentals/testing">NestJS Testing</a></li><li><a href="https://www.typescriptlang.org/docs/handbook/modules/reference.html">TypeScript Module resolution</a></li></ul>
+<footer id="memo-backlink"><a href="index.html">&larr; 一覧に戻る</a></footer></div>
+<script type="application/json" id="memo-quiz">[
+  {
+    "q": "Controller を直接呼び出すテストで確認できるのは？",
+    "choices": [
+      "HTTP応答のヘッダー",
+      "ID検証から本の取得まで",
+      "ブラウザの表示"
+    ],
+    "answer": 1,
+    "explain": "直接呼び出しで Controller の入力処理と UseCase の結果を確認できる。",
+    "ref": "#scope"
+  },
+  {
+    "q": "例外テストに登録済み ID 1 を渡すと？",
+    "choices": [
+      "例外が出ないため失敗",
+      "NotFoundException が出る",
+      "必ず成功"
+    ],
+    "answer": 0,
+    "explain": "登録済みの本が返るため、toThrow の期待と違う。",
+    "ref": "#fail"
+  },
+  {
+    "q": "ID 2 の本を追加したら、未登録 ID のテストは？",
+    "choices": [
+      "登録済みの ID 2 を使う",
+      "例外の期待だけを外す",
+      "未登録の ID 3 を使う"
+    ],
+    "answer": 2,
+    "explain": "未登録の本に対する仕様を確認するため。",
+    "ref": "#impact"
+  },
+  {
+    "q": "UseCase の import を修正する際、相対パスの起点は？",
+    "choices": [
+      "import を書くファイルの場所",
+      "npm のパッケージの場所",
+      "テストを実行する場所"
+    ],
+    "answer": 0,
+    "explain": "相対パスは import 元のファイルを基準に解決する。",
+    "ref": "#imports"
+  }
+]</script>
+</body></html>

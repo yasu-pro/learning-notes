@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NestJSのAPIと入力チェック</title>
+<meta name="description" content="Controller が HTTP の入力を受け取り、数値に変換して検証する。 UseCase が本を取得し、Controller が戻り値を返す。 受付範囲の外は 400、有効な ID で本がない場合は 404 に対応する。">
+<meta name="memo:tags" content="NestJS,TypeScript">
+<meta name="memo:date" content="2026-12-18">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1c2230;
+  --fg-2: #5a6376;
+  --line: #dde1e8;
+  --accent: #0077b6; /* 実際の色は memo.config.json の branding で決まり、memo:head が上書きする */
+  --chip: #eceff4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0e14;
+    --surface: #111823;
+    --fg: #cdd9e5;
+    --fg-2: #7d8b9d;
+    --line: #1e2d3d;
+    --accent: #00d4ff;
+    --chip: #18222f;
+  }
+}
+/* 共通部品（ざっくり言うと・よくある誤解・番号付きの手順・表やリストの中のリンク）と
+   解説用の色（--c-ok・--c-ng・--c-warn・--c-hl）は assets/memo-parts.css にある（build・preview が読み込む）。
+   ここで書き直さない。ページ独自の色分けが要るときは、意味ごとの --c-名前 を :root に足し、凡例やラベルを付ける。
+   アクセント色（--accent）は h1・h2 の左線・段落のリンク・ボタンやタブの操作状態にだけ使う */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  padding: 40px 16px 72px;
+}
+.wrap { max-width: 880px; margin: 0 auto; }
+h1 {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: clamp(1.2rem, 4vw, 1.6rem);
+  color: var(--accent);
+  letter-spacing: 0.06em;
+}
+.subtitle { color: var(--fg-2); font-size: 0.85rem; margin: 4px 0 28px; }
+h2 {
+  font-size: 1.1rem;
+  margin: 36px 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+p { margin: 8px 0; }
+a { color: var(--accent); }
+code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(0.85em, 0.68rem);  /* ルート文字サイズに応じて 0.68rem を下限とする */
+  background: var(--chip);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+pre {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+
+/* タブ */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--fg-2);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font: 600 0.78rem 'JetBrains Mono', ui-monospace, monospace;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.panel[hidden] { display: none; }
+
+footer#memo-backlink {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+footer#memo-backlink a {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg-2);
+  font: 600 12px/1.4 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-decoration: none;
+}
+footer#memo-backlink a:hover { color: var(--accent); }
+</style>
+</head>
+<body><div class="wrap">
+<h1>NestJSのAPIと入力チェック</h1><p class="subtitle">Controller・UseCase・HTTP例外の役割</p>
+<p class="note">読書メモ API 学習記録（2026年10〜12月）</p>
+<div class="card summary"><strong>ざっくり言うと</strong><ul><li>Controller が HTTP の入力を受け取り、数値に変換して検証する。</li><li>UseCase が本を取得し、Controller が戻り値を返す。</li><li>受付範囲の外は 400、有効な ID で本がない場合は 404 に対応する。</li></ul></div>
+<h2 id="flow">文字列から本のオブジェクトまで</h2>
+<ol class="steps"><li><b>Controller</b> GET /books/2 のパラメータを文字列として受け取る。</li><li><b>入力チェック</b> 数値へ変換し、1〜999 の整数かを確認する。</li><li><b>UseCase</b> 数値の ID で本を探す。見つかれば BookResult を返す。</li><li><b>HTTP 応答</b> 通常の NestJS の応答処理で、戻り値のオブジェクトが JSON になる。</li></ol><p>初期の実装では Service が固定文字列を返していた。本のオブジェクトに変えたときは、戻り値の型も string から BookResult に変更した。</p><pre>type BookResult = {
+  id: number;
+  title: string;
+  isRead: boolean;
+};</pre><p>isRead の true / false はどちらも boolean 型なので、値の変更だけで型定義を変更する必要はない。</p>
+<h2 id="validation">IDの受付範囲と例外</h2>
+<pre>const parsedId = Number(id);
+if (!Number.isInteger(parsedId)
+    || parsedId &lt; 1
+    || parsedId &gt; 999) {
+  throw new BadRequestException();
+}</pre><p>Number.isInteger は整数を確認する。0 も整数なので、下限の条件が必要になる。</p><div class="table-wrap"><table><thead><tr><th>入力</th><th>処理の結果</th></tr></thead><tbody><tr><td>abc、0、1000</td><td>BadRequestException（HTTP 400）</td></tr><tr><td>1、2</td><td>本の情報を返す</td></tr><tr><td>3、999</td><td>NotFoundException（HTTP 404）</td></tr></tbody></table></div><p>学習の途中で最大値を 9999 から 999 に変更した。上限を含めるため、拒否条件は <code>parsedId &gt; 999</code> とする。</p>
+<h2 id="boundary">境界値をテストする</h2>
+<p>999 は入力チェックを通過して検索に進む。1000 は受付範囲外なので入力エラーになる。両方の値を試すと、上限の境目の誤りを見つけられる。</p><p>Controller を直接呼ぶテストでは例外の種類を確認する。HTTP のステータスや JSON 応答を確認するには、HTTP 経由のテストが必要になる。</p>
+<h2 id="related">関連メモ</h2><ul class="related"><li><a href="nestjs-repository-di.html">Repositoryと依存性注入</a></li><li><a href="vitest-api-tests.html">APIの単体テストと変更の影響</a></li><li><a href="vitest-callback.html">Vitestで例外を確かめる</a></li></ul>
+<h2 id="sources">参考</h2><ul class="sources"><li><a href="https://docs.nestjs.com/controllers">NestJS Controllers</a></li><li><a href="https://docs.nestjs.com/exception-filters">NestJS Exception filters</a></li><li><a href="https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Global_Objects/Number/isInteger">MDN Number.isInteger</a></li></ul>
+<footer id="memo-backlink"><a href="index.html">&larr; 一覧に戻る</a></footer></div>
+<script type="application/json" id="memo-quiz">[
+  {
+    "q": "ID 0 が整数でも拒否される理由は？",
+    "choices": [
+      "下限が1だから",
+      "Number.isInteger が false を返すから",
+      "本が未登録だから"
+    ],
+    "answer": 0,
+    "explain": "入力範囲の下限に違反している。",
+    "ref": "#validation"
+  },
+  {
+    "q": "ID 999 が未登録の場合に期待する例外は？",
+    "choices": [
+      "BadRequestException",
+      "NotFoundException",
+      "TypeError"
+    ],
+    "answer": 1,
+    "explain": "入力チェックを通過して本の検索に進む。",
+    "ref": "#boundary"
+  },
+  {
+    "q": "isRead を false から true に変えるとき、BookResult の isRead の型は？",
+    "choices": [
+      "string に変える",
+      "number に変える",
+      "boolean のまま"
+    ],
+    "answer": 2,
+    "explain": "両方が boolean 型の値である。",
+    "ref": "#flow"
+  }
+]</script>
+</body></html>

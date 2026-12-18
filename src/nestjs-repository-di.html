@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Repositoryと依存性注入</title>
+<meta name="description" content="Repository が本の配列を参照し、ID に対応する本を検索する。 UseCase は検索結果が undefined なら NotFoundException を投げる。 DI で Repository を外から渡し、NestJS の providers に登録する。">
+<meta name="memo:tags" content="NestJS,TypeScript">
+<meta name="memo:date" content="2026-12-18">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1c2230;
+  --fg-2: #5a6376;
+  --line: #dde1e8;
+  --accent: #0077b6; /* 実際の色は memo.config.json の branding で決まり、memo:head が上書きする */
+  --chip: #eceff4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0e14;
+    --surface: #111823;
+    --fg: #cdd9e5;
+    --fg-2: #7d8b9d;
+    --line: #1e2d3d;
+    --accent: #00d4ff;
+    --chip: #18222f;
+  }
+}
+/* 共通部品（ざっくり言うと・よくある誤解・番号付きの手順・表やリストの中のリンク）と
+   解説用の色（--c-ok・--c-ng・--c-warn・--c-hl）は assets/memo-parts.css にある（build・preview が読み込む）。
+   ここで書き直さない。ページ独自の色分けが要るときは、意味ごとの --c-名前 を :root に足し、凡例やラベルを付ける。
+   アクセント色（--accent）は h1・h2 の左線・段落のリンク・ボタンやタブの操作状態にだけ使う */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  padding: 40px 16px 72px;
+}
+.wrap { max-width: 880px; margin: 0 auto; }
+h1 {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: clamp(1.2rem, 4vw, 1.6rem);
+  color: var(--accent);
+  letter-spacing: 0.06em;
+}
+.subtitle { color: var(--fg-2); font-size: 0.85rem; margin: 4px 0 28px; }
+h2 {
+  font-size: 1.1rem;
+  margin: 36px 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+p { margin: 8px 0; }
+a { color: var(--accent); }
+code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(0.85em, 0.68rem);  /* ルート文字サイズに応じて 0.68rem を下限とする */
+  background: var(--chip);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+pre {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+
+/* タブ */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--fg-2);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font: 600 0.78rem 'JetBrains Mono', ui-monospace, monospace;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.panel[hidden] { display: none; }
+
+footer#memo-backlink {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+footer#memo-backlink a {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg-2);
+  font: 600 12px/1.4 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-decoration: none;
+}
+footer#memo-backlink a:hover { color: var(--accent); }
+</style>
+</head>
+<body><div class="wrap">
+<h1>Repositoryと依存性注入</h1><p class="subtitle">生成・検索・例外を担当する場所</p>
+<p class="note">読書メモ API 学習記録（2026年10〜12月）</p>
+<div class="card summary"><strong>ざっくり言うと</strong><ul><li>Repository が本の配列を参照し、ID に対応する本を検索する。</li><li>UseCase は検索結果が undefined なら NotFoundException を投げる。</li><li>DI で Repository を外から渡し、NestJS の providers に登録する。</li></ul></div>
+<h2 id="roles">検索と判断を分ける</h2>
+<ol class="steps"><li><b>Controller</b> 検証した数値の ID を UseCase に渡す。</li><li><b>UseCase</b> Repository の findBook を呼ぶ。</li><li><b>Repository</b> find で本を探し、本１冊か undefined を返す。</li><li><b>UseCase</b> 見つからなければ例外を投げ、見つかれば本を返す。</li></ol><pre>findBook(requestedId: number): BookResult | undefined {
+  return bookData.find((book) =&gt; book.id === requestedId);
+}</pre><p>find は一致する最初の要素を返す。一致する要素がなければ undefined が返る。配列は複数の本なので BookResult[] と書く。</p><p>同じ Repository の findBook(2) と findBook(3) を呼び分けられる。検索する ID をコンストラクタで固定する設計では、別の ID を探すたびにインスタンスを作り直す。</p>
+<h2 id="constructor">コンストラクタとプロパティ</h2>
+<pre>private readonly bookRepository: BookRepository;
+
+constructor(bookRepository: BookRepository) {
+  this.bookRepository = bookRepository;
+}</pre><p>引数はコンストラクタ内の名前であり、プロパティはインスタンス自身が保持する値である。this を通じて execute から参照できる。</p><p>private はクラス外からの直接アクセスを制限する。readonly は初期化後の再代入を制限する。TypeScript のパラメータプロパティを使うと、宣言と代入をまとめられる。</p><pre>constructor(
+  private readonly bookRepository: BookRepository
+) {}</pre><pre>execute(requestedId: number): BookResult {
+  const foundBook =
+    this.bookRepository.findBook(requestedId);
+  if (!foundBook) {
+    throw new NotFoundException();
+  }
+  return foundBook;
+}</pre>
+<h2 id="di">NestJS がインスタンスを用意する</h2>
+<pre>@Module({
+  controllers: [AppController],
+  providers: [GetBookByIdUseCase, BookRepository],
+})
+export class AppModule {}</pre><p>controllers に HTTP の受付を担当するクラスを登録する。providers に NestJS が生成・管理するクラスを登録する。</p><ol class="steps"><li><b>登録</b> AppModule の providers に UseCase と Repository を指定する。</li><li><b>依存関係の解決</b> NestJS が UseCase のコンストラクタを調べ、必要な Repository を渡す。</li><li><b>処理の実行</b> Controller が UseCase を呼び出し、UseCase が Repository を使う。</li></ol><p>必要なインスタンスを外から渡すことを依存性注入（Dependency Injection、DI）という。@Injectable() は NestJS が扱うプロバイダーのクラスに付けるデコレーターである。</p><p>単体テストでは new BookRepository() でインスタンスを作り、new GetBookByIdUseCase(repository) に渡す。Controller のテスト用 Module でも providers に両方を登録する。</p>
+<h2 id="related">関連メモ</h2><ul class="related"><li><a href="nestjs-api-flow.html">NestJSのAPIと入力チェック</a></li><li><a href="vitest-api-tests.html">APIの単体テストと変更の影響</a></li><li><a href="vitest-callback.html">Vitestで例外を確かめる</a></li></ul>
+<h2 id="sources">参考</h2><ul class="sources"><li><a href="https://docs.nestjs.com/providers">NestJS Providers</a></li><li><a href="https://docs.nestjs.com/fundamentals/custom-providers">NestJS Custom providers</a></li><li><a href="https://www.typescriptlang.org/docs/handbook/2/classes.html">TypeScript Classes</a></li><li><a href="https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Global_Objects/Array/find">MDN Array.find</a></li></ul>
+<footer id="memo-backlink"><a href="index.html">&larr; 一覧に戻る</a></footer></div>
+<script type="application/json" id="memo-quiz">[
+  {
+    "q": "本が存在しない ID を Repository で検索したときの戻り値は？",
+    "choices": [
+      "NotFoundException",
+      "undefined",
+      "false"
+    ],
+    "answer": 1,
+    "explain": "Repository は検索結果を返し、UseCase が例外を投げる。",
+    "ref": "#roles"
+  },
+  {
+    "q": "constructor(private readonly repository: BookRepository) が行うことは？",
+    "choices": [
+      "検索 ID を固定する",
+      "Repository を毎回作り直す",
+      "プロパティの宣言と初期化"
+    ],
+    "answer": 2,
+    "explain": "引数を受け取り、同名のプロパティへ代入する。",
+    "ref": "#constructor"
+  },
+  {
+    "q": "AppModule で Repository を生成するのは誰？",
+    "choices": [
+      "NestJS",
+      "find メソッド",
+      "Controller の呼び出し元"
+    ],
+    "answer": 0,
+    "explain": "providers の登録に基づいて NestJS が依存関係を解決する。",
+    "ref": "#di"
+  }
+]</script>
+</body></html>
