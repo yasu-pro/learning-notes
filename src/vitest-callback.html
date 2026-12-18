@@ -122,8 +122,8 @@ footer#memo-backlink a:hover { color: var(--accent); }
     <strong>ざっくり言うと</strong>
     <ul>
       <li>expect に確認する対象を渡す。</li>
-      <li>例外のテストでは、確認したい処理を関数に包んで渡す。</li>
-      <li>toThrow がその関数を呼び、例外の種類を確かめる。</li>
+      <li>同期処理の例外を確かめるには、処理を関数に包んで expect に渡す。</li>
+      <li>toThrow(NotFoundException) がその関数を呼び、例外の種類を確かめる。</li>
     </ul>
   </div>
 
@@ -150,7 +150,7 @@ runAction(greet);</code></pre>
     <code>toThrow</code> が、例外を確認できる状態で関数を呼びます。</p>
 
   <h2 id="order">本を探すのはいつ？</h2>
-  <pre><code>const run = () =&gt; useCase.execute(2);
+  <pre><code>const run = () =&gt; useCase.execute(3);
 expect(run).toThrow(NotFoundException);</code></pre>
   <ol class="steps">
     <li><b>関数を作る</b> <code>run</code> を作った時点では、本を探す処理はまだ動きません。</li>
@@ -158,15 +158,15 @@ expect(run).toThrow(NotFoundException);</code></pre>
     <li><b>例外を確かめる</b> <code>toThrow</code> が <code>run()</code> を呼び、投げられた例外の種類を確認します。</li>
   </ol>
   <p>関数を変数に入れず、直接渡すと次の形になります。</p>
-  <pre><code>expect(() =&gt; useCase.execute(2))
+  <pre><code>expect(() =&gt; useCase.execute(3))
   .toThrow(NotFoundException);</code></pre>
 
   <h2 id="early">よくある誤解</h2>
   <details class="myth">
-    <summary>先に execute(2) を呼んでも例外を確認できる</summary>
+    <summary>先に execute(3) を呼んでも例外を確認できる</summary>
     <p>この例では、存在しない本を探す1行目で例外が出ます。
       代入が終わる前に処理が中断し、2行目には進みません。</p>
-    <pre><code>const actualBook = useCase.execute(2);
+    <pre><code>const actualBook = useCase.execute(3);
 expect(actualBook).toThrow(NotFoundException);</code></pre>
   </details>
 
@@ -187,14 +187,14 @@ expect(actualBook).toThrow(NotFoundException);</code></pre>
     "ref": "#expect"
   },
   {
-    "q": "execute(2) が投げる例外を、Vitest の toThrow で確認したい。expect に何を渡す？",
-    "choices": ["useCase.execute(2)", "NotFoundException", "() => useCase.execute(2)"],
+    "q": "execute(3) が投げる例外を、Vitest の toThrow で確認したい。expect に何を渡す？",
+    "choices": ["useCase.execute(3)", "NotFoundException", "() => useCase.execute(3)"],
     "answer": 2,
     "explain": "関数を渡すと、toThrow がその関数を呼んで例外を確認できます。",
     "ref": "#order"
   },
   {
-    "q": "const actualBook = useCase.execute(2) で例外が出ると、その次の expect はどうなる？",
+    "q": "const actualBook = useCase.execute(3) で例外が出ると、その次の expect はどうなる？",
     "choices": ["呼ばれない", "例外を受け取って呼ばれる", "undefined を受け取って呼ばれる"],
     "answer": 0,
     "explain": "代入の途中で例外が投げられ、次の行に進みません。",
